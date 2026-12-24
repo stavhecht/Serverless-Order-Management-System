@@ -1,0 +1,271 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Serverless order management system for small businesses
+
+# AWS Academy Learner Lab does not allow creating IAM roles, so every function
+# runs with the LabRole that already exists in the account.
+
+Globals:
+  Api:
+    OpenApiVersion: 3.0.1 # stops SAM from creating an extra stage called "Stage"
+  Function:
+    Runtime: python3.13
+    CodeUri: src/
+    Timeout: 10
+    MemorySize: 256
+    Environment:
+      Variables:
+        ORDERS_TABLE: !Ref OrdersTable
+        FILES_BUCKET: !Ref FilesBucket
+        TOPIC_ARN_PREFIX: !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${AWS::StackName}-deletions-
+
+Resources:
+  # ---------- Authentication ----------
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub ${AWS::StackName}-users
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      # A changed email address only takes effect once it has been verified.
+      UserAttributeUpdateSettings:
+        AttributesRequireVerificationBeforeUpdate: [email]
+      Schema:
+        - Name: email
+          AttributeDataType: String
+          Required: true
+          Mutable: true
+        - Name: name # the business name
+          AttributeDataType: String
+          Required: true
+          Mutable: true
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: web
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      ExplicitAuthFlows:
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      IdTokenValidity: 60
+      AccessTokenValidity: 60
+      RefreshTokenValidity: 1
+      TokenValidityUnits:
+        IdToken: minutes
+        AccessToken: minutes
+        RefreshToken: days
+
+  # ---------- API ----------
+  Api:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: !Sub ${AWS::StackName}-api
+      StageName: prod
+      Auth:
+        DefaultAuthorizer: Cognito
+        AddDefaultAuthorizerToCorsPreflight: false
+        Authorizers:
+          Cognito:
+            UserPoolArn: !GetAtt UserPool.Arn
+      # Any origin may call the API: access depends on the token in the
+      # Authorization header, and no cookies are used.
+      Cors:
+        AllowOrigin: "'*'"
+        AllowHeaders: "'Authorization,Content-Type'"
+        AllowMethods: "'GET,POST,PATCH,DELETE,OPTIONS'"
+        MaxAge: "'600'"
+      # Errors produced by API Gateway itself (such as 401) need the CORS header
+      # too, or the browser hides them from the web application.
+      GatewayResponses:
+        DEFAULT_4XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: "'*'"
+        DEFAULT_5XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: "'*'"
+
+  # ---------- Data ----------
+  OrdersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: orders
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: order_id
+          AttributeType: S
+        - AttributeName: business_id
+          AttributeType: S
+        - AttributeName: creation_date
+          AttributeType: S
+      KeySchema:
+        - AttributeName: order_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: business_id-creation_date-index
+          KeySchema:
+            - AttributeName: business_id
+              KeyType: HASH
+            - AttributeName: creation_date
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      StreamSpecification:
+        StreamViewType: OLD_IMAGE
+
+  FilesBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: backups-one-month
+            Status: Enabled
+            Prefix: backups/
+            ExpirationInDays: 30
+          - Id: reports-one-year
+            Status: Enabled
+            Prefix: reports/
+            ExpirationInDays: 365
+
+  # ---------- API functions ----------
+  OrdersFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: orders.handler
+      Role: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/LabRole
+      Events:
+        Create:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Path: /orders, Method: POST }
+        List:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Path: /orders, Method: GET }
+        Get:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Path: "/orders/{order_id}", Method: GET }
+        Update:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Path: "/orders/{order_id}", Method: PATCH }
+        Delete:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Path: "/orders/{order_id}", Method: DELETE }
+
+  SubscriptionFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: subscription.handler
+      Role: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/LabRole
+      Events:
+        Status:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Path: /subscription, Method: GET }
+        Subscribe:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Path: /subscription, Method: POST }
+        Unsubscribe:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Path: /subscription, Method: DELETE }
+
+  ReportFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: report.handler
+      Role: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/LabRole
+      Timeout: 29 # API Gateway stops waiting after 29 seconds
+      MemorySize: 1024
+      Layers: [!Ref PdfLayer]
+      Events:
+        Create:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Path: /reports, Method: POST }
+
+  PdfLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: !Sub ${AWS::StackName}-pdf
+      ContentUri: build/pdf-layer/ # created by deploy.sh
+      CompatibleRuntimes: [python3.13]
+      RetentionPolicy: Delete
+
+  # Extension: Amazon Textract reads a photo of an order.
+  ScanFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: scan.handler
+      Role: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/LabRole
+      Timeout: 29
+      MemorySize: 512
+      Events:
+        Scan:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Path: /scans, Method: POST }
+
+  # ---------- Order deletion: two independent consumers of one stream ----------
+  NotifyDeletionFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: notify_deletion.handler
+      Role: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/LabRole
+      Events:
+        OrderDeleted:
+          Type: DynamoDB
+          Properties:
+            Stream: !GetAtt OrdersTable.StreamArn
+            StartingPosition: TRIM_HORIZON
+            BatchSize: 10
+            FunctionResponseTypes: [ReportBatchItemFailures]
+            MaximumRetryAttempts: 5
+            FilterCriteria:
+              Filters:
+                - Pattern: '{"eventName": ["REMOVE"]}'
+
+  BackupDeletionFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: backup_deletion.handler
+      Role: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/LabRole
+      Events:
+        OrderDeleted:
+          Type: DynamoDB
+          Properties:
+            Stream: !GetAtt OrdersTable.StreamArn
+            StartingPosition: TRIM_HORIZON
+            BatchSize: 10
+            # No retry limit: a failed backup is retried until the stream
+            # record expires after 24 hours.
+            FunctionResponseTypes: [ReportBatchItemFailures]
+            FilterCriteria:
+              Filters:
+                - Pattern: '{"eventName": ["REMOVE"]}'
+
+Outputs:
+  ApiUrl:
+    Value: !Sub https://${Api}.execute-api.${AWS::Region}.${AWS::URLSuffix}/prod
+  Region:
+    Value: !Ref AWS::Region
+  UserPoolId:
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Value: !Ref UserPoolClient
+  FilesBucketName:
+    Value: !Ref FilesBucket

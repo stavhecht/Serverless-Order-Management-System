@@ -1,0 +1,6 @@
+-r requirements-report.txt
+boto3
+cfn-lint
+moto[cognitoidp,dynamodb,s3,sns]
+pypdf
+pytest

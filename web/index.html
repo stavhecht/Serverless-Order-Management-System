@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Orderbook</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23174c3c'/><path d='M9 10h14M9 16h14M9 22h8' stroke='white' stroke-width='3'/></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main id="auth" class="auth" hidden>
+    <p class="brand">Orderbook</p>
+
+    <form id="login-form">
+      <h1>Log in</h1>
+      <label>Email <input name="email" type="email" autocomplete="username" required></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="primary">Log in</button>
+      <p>New here? <button type="button" class="link" data-show="register-form">Register your business</button></p>
+    </form>
+
+    <form id="register-form" hidden>
+      <h1>Register your business</h1>
+      <label>Business name <input name="name" autocomplete="organization" maxlength="100" required></label>
+      <label>Email <input name="email" type="email" autocomplete="username" required></label>
+      <label>Password
+        <input name="password" type="password" autocomplete="new-password" minlength="8"
+          pattern="(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}" aria-describedby="password-rules"
+          title="At least 8 characters, with an uppercase letter, a lowercase letter and a number" required>
+      </label>
+      <p id="password-rules" class="hint">At least 8 characters, with an uppercase letter, a lowercase letter and a number.</p>
+      <button class="primary">Register</button>
+      <p>Already registered? <button type="button" class="link" data-show="login-form">Log in</button></p>
+    </form>
+
+    <form id="confirm-form" hidden>
+      <h1>Confirm your email</h1>
+      <p>We sent a code to <strong id="confirm-email"></strong>.</p>
+      <label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
+      <button class="primary">Confirm</button>
+      <p>
+        <button type="button" class="link" id="resend-code">Send a new code</button>
+        <button type="button" class="link" data-show="login-form">Back to log in</button>
+      </p>
+    </form>
+  </main>
+
+  <div id="app" hidden>
+    <header class="topbar">
+      <p class="brand">Orderbook</p>
+      <p class="account"><strong id="business-name"></strong><span id="business-email"></span></p>
+      <button id="logout">Log out</button>
+    </header>
+
+    <div class="layout">
+      <main>
+        <div class="section-head">
+          <h1>Orders</h1>
+          <form id="find-form" class="inline" role="search">
+            <label class="sr-only" for="find-id">Order ID</label>
+            <input id="find-id" name="order_id" placeholder="Order ID" required>
+            <button>Find order</button>
+          </form>
+          <button id="new-order" class="primary">New order</button>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Customer</th><th>Product</th><th class="number">Price</th><th>Created</th><th><span class="sr-only">Actions</span></th></tr>
+            </thead>
+            <tbody id="orders"></tbody>
+          </table>
+          <p id="orders-message" class="empty"></p>
+        </div>
+        <button id="load-more" hidden>Load more</button>
+      </main>
+
+      <aside>
+        <section>
+          <h2>Deletion emails</h2>
+          <p id="subscription-text">Checking your subscription…</p>
+          <div class="actions">
+            <button id="subscribe" hidden>Subscribe</button>
+            <button id="check-subscription" hidden>I confirmed it</button>
+            <button id="unsubscribe" hidden>Unsubscribe</button>
+          </div>
+        </section>
+
+        <section>
+          <h2>Deleted orders report</h2>
+          <p>A PDF of the orders you deleted in the last 30 days. An order you just deleted can take a few seconds to appear.</p>
+          <button id="create-report">Create report</button>
+          <p id="report-result" role="status"></p>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <dialog id="order-dialog" aria-labelledby="order-title">
+    <form id="order-form">
+      <h2 id="order-title"></h2>
+      <div id="scan" class="scan">
+        <label for="scan-file">Fill in from a photo of the order</label>
+        <input id="scan-file" type="file" accept="image/*">
+        <p id="scan-status" class="hint" role="status">Amazon Textract reads the photo. You check the details before saving.</p>
+      </div>
+      <label>Customer name <input name="customer_name" maxlength="100" required></label>
+      <label>Product description <textarea name="product_description" rows="3" maxlength="1000" required></textarea></label>
+      <label>Price <input name="price" type="number" min="0" max="1000000000" step="0.01" required></label>
+      <dl id="order-facts"></dl>
+      <p class="error" role="alert"></p>
+      <div class="actions end">
+        <button type="button" data-close>Cancel</button>
+        <button class="primary" id="order-save"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="delete-dialog" aria-labelledby="delete-title">
+    <form id="delete-form">
+      <h2 id="delete-title">Delete this order?</h2>
+      <p id="delete-text"></p>
+      <p class="error" role="alert"></p>
+      <div class="actions end">
+        <button type="button" data-close>Keep order</button>
+        <button class="danger">Delete order</button>
+      </div>
+    </form>
+  </dialog>
+
+  <p id="notice" role="status" hidden></p>
+
+  <script src="config.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
