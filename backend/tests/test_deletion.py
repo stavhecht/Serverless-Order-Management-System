@@ -102,7 +102,7 @@ def test_report_contains_only_this_business(call):
     assert (status, body["order_count"]) == (201, 2)
     assert "/reports/alice/" in body["download_url"]
     text = pdf_text(body)
-    assert "alice-order" in text and "2,241.00" in text and 'Dana: "VIP"' in text
+    assert "alice-order" in text and "2,241.00" in text and "Dana: “VIP”" in text
     assert "bob" not in text
 
 
@@ -126,7 +126,44 @@ def test_large_report_spans_pages(call):
     assert call(report.handler, "POST")[1]["order_count"] == 12
 
 
-@pytest.mark.parametrize("text", ["W" * 1000, "€" * 1000, "€5 " * 333])
+def test_report_prints_names_in_other_alphabets(call):
+    backup_deletion.handler({"Records": [
+        deleted("o1", customer_name="דנה לוי"), deleted("o2", customer_name="Łukasz"),
+    ]}, None)
+    text = pdf_text(call(report.handler, "POST")[1])
+    assert "דנה" in text and "Łukasz" in text
+
+
+def test_report_shows_characters_missing_from_the_font(call):
+    backup_deletion.handler({"Records": [deleted(product_description="2 漢 tables")]}, None)
+    assert "2 ? tables" in pdf_text(call(report.handler, "POST")[1])
+
+
+def test_report_drops_invisible_marks_from_pasted_names(call):
+    backup_deletion.handler({"Records": [deleted(customer_name="\u2068דנה\u2069")]}, None)
+    text = pdf_text(call(report.handler, "POST")[1])
+    assert "דנה" in text and "?" not in text
+
+
+def test_hebrew_report_keeps_descriptions_short(call):
+    backup_deletion.handler({"Records": [deleted(product_description="שלום " * 50 + "END")]}, None)
+    text = pdf_text(call(report.handler, "POST")[1])
+    assert "…" in text and "END" not in text
+
+
+def test_report_marks_a_shortened_description(call):
+    backup_deletion.handler({"Records": [deleted(product_description="x" * 1000)]}, None)
+    assert "…" not in pdf_text(call(report.handler, "POST")[1])
+    backup_deletion.handler({"Records": [deleted(product_description="W" * 1000)]}, None)
+    assert "…" in pdf_text(call(report.handler, "POST")[1])
+
+
+@pytest.mark.parametrize("text", ["W" * 1000, "€" * 1000, "€5 " * 333, "שלום " * 200, "‱" * 1000, ("W" * 15 + " ") * 62])
 def test_report_fits_the_tallest_description(call, text):
     backup_deletion.handler({"Records": [deleted(product_description=text)]}, None)
+    assert call(report.handler, "POST")[0] == 201
+
+
+def test_hebrew_report_with_a_description_of_only_symbols(call):
+    backup_deletion.handler({"Records": [deleted(customer_name="דנה", product_description="-" * 1000)]}, None)
     assert call(report.handler, "POST")[0] == 201

@@ -1,0 +1,19 @@
+name: Test
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13" # the version Lambda runs
+      - run: pip install -r backend/requirements-dev.txt
+      - run: pytest backend/tests
+      - run: cfn-lint backend/template.yaml
+      - run: node --test tests/*.mjs

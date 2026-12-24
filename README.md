@@ -24,6 +24,7 @@ flowchart LR
   Report <-->|read TXT, save PDF, kept 1 year| S3
   Browser -->|temporary link| S3
   Scan --> Textract
+  Scan -->|count per day| Counts[(DynamoDB: scans)]
 ```
 
 ### Design decisions
@@ -31,8 +32,10 @@ flowchart LR
 - **The business comes from the token.** `business_id` is the user's Cognito ID and `business_email` is their verified email. API Gateway verifies the token before any Lambda runs, and requests that try to set `business_id` are rejected.
 - **`order_id` is the table's key**, so reading, updating and deleting one order is a direct lookup. The index `business_id-creation_date-index` returns one business's orders already sorted, a page at a time, without scanning the table.
 - **Ownership is checked in the same DynamoDB operation as the update or delete.** Another business's order gives the same `404` as a missing one, so order IDs cannot be discovered.
-- **Deletion is event-driven.** Deleting only removes the item. The table's stream then starts two separate Lambda functions, so the email and the backup never delay the user or each other, and each one retries on its own, one order at a time and a limited number of times.
+- **Deletion is event-driven.** Deleting only removes the item. The table's stream then starts two separate Lambda functions, so the email and the backup never delay the user or each other, and each one retries on its own, one order at a time and a limited number of times. If every retry fails, the whole deleted order is kept for 30 days in the files bucket under `aws/lambda/`, and `ALERT_EMAIL` gets an email ([what to do](#when-a-deletion-fails)). This cannot help if S3 itself is what failed.
 - **One SNS topic per business.** An email can only reach the business that owns the topic, and checking a subscription does not search through everyone else's. The topic exists only while the business is subscribed. Deleting it also cancels an unconfirmed subscription, which SNS's `Unsubscribe` cannot do.
+- **Orders and accounts are protected.** The table and the user pool refuse to be deleted, and the table can be restored to any moment in the last 35 days.
+- **Photo scans are limited.** Textract charges for every photo, so each business can scan 50 a day, and all businesses together about one per second.
 - **Files are private.** Reports open through a link that expires after 15 minutes. S3 can be late in removing old files, so the report also skips backups older than 30 days.
 - **Delivery is at least once.** A retry overwrites the same backup file, but in rare cases it can send an email twice.
 
@@ -49,10 +52,12 @@ Start the Learner Lab, open the AWS console in `us-east-1`, open **CloudShell** 
 ```bash
 git clone https://github.com/stavhecht/Serverless-Order-Management-System.git
 cd Serverless-Order-Management-System
-./deploy.sh
+ALERT_EMAIL=you@example.com ./deploy.sh
 ```
 
-The script builds the PDF library, deploys `backend/template.yaml` (AWS SAM) with CloudFormation, and prints three values for the next step. Run it again after changing the backend. All functions use the existing `LabRole`.
+The script builds the PDF library, deploys `backend/template.yaml` (AWS SAM) with CloudFormation, and prints three values for the next step. `ALERT_EMAIL` is told when a deleted order could not be backed up; confirm the subscription in the email AWS sends. After changing the backend, run `./deploy.sh` again; it keeps the address. All functions use the existing `LabRole`.
+
+If the first deployment fails, AWS cannot clean up the protected table and accounts by itself. Follow [Remove everything](#remove-everything), then run the script again.
 
 ### 2. Web application
 
@@ -62,9 +67,21 @@ The script builds the PDF library, deploys `backend/template.yaml` (AWS SAM) wit
 
 Amplify deploys again after every push to `main`.
 
+### When a deletion fails
+
+`ALERT_EMAIL` gets an email when a deleted order could not be backed up, or its owner could not be told. The email holds the file's `bucket` name and `key`. Find the cause in the function's CloudWatch logs and fix it. Then, within 30 days, run the function again with the saved order in CloudShell:
+
+```bash
+aws s3 cp "s3://<bucket>/<key>" failed.json
+aws lambda invoke --function-name "$(jq -r .requestContext.functionArn failed.json)" \
+  --cli-binary-format raw-in-base64-out --payload "$(jq -r .payload failed.json)" result.json
+```
+
+If the output has no `FunctionError`, it worked. The key in the email can be URL-encoded: write `%3A` as `:`.
+
 ### Remove everything
 
-Delete the Amplify app. Empty the files bucket (`FilesBucketName` in the stack outputs), delete the `order-management` stack, then delete the `order-management-deploy-…` bucket and any `order-management-deletions-…` SNS topics.
+Delete the Amplify app. Turn off deletion protection for the `orders` table in DynamoDB and for the `order-management-users` user pool in Cognito. Empty the files bucket (`FilesBucketName` in the stack outputs), delete the `order-management` stack, then delete the `order-management-deploy-…` bucket and any `order-management-deletions-…` SNS topics.
 
 ## API
 
@@ -90,7 +107,7 @@ aws cognito-idp initiate-auth --region us-east-1 --client-id <USER_POOL_CLIENT_I
 | POST | `/reports` | Create a PDF of deleted orders | `201`, a download link |
 | POST | `/scans` | Read an order from a photo | `200`, the details found |
 
-Errors return `{"message": "…"}` with `400` (invalid request), `401` (missing or invalid token), `404` (order not found) or `500`.
+Errors return `{"message": "…"}` with `400` (invalid request), `401` (missing or invalid token), `404` (order not found), `429` (too many requests) or `500`.
 
 ### Orders
 
@@ -146,7 +163,7 @@ With no deleted orders, `message` is "No deleted orders were found." and the PDF
 
 ### Scans
 
-`POST /scans` takes a JPEG or PNG of up to 4 MB, encoded as base64: `{"image": "/9j/4AAQ…"}`. A detail that was not found is `null`.
+`POST /scans` takes a JPEG or PNG of up to 4 MB, encoded as base64: `{"image": "/9j/4AAQ…"}`. A detail that was not found, or a price that is unclear, is `null`.
 
 ```json
 {"customer_name": "Dana Levi", "product_description": "Two dining chairs", "price": 120.5}
@@ -157,5 +174,8 @@ With no deleted orders, `message` is "No deleted orders were found." and the PDF
 ```bash
 pip install -r backend/requirements-dev.txt
 pytest backend/tests
+node --test tests/*.mjs
 cfn-lint backend/template.yaml
 ```
+
+GitHub runs them on every pull request and every push to `main`.

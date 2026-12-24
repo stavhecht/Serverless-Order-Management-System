@@ -10,7 +10,7 @@ const priceFormat = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, m
 let orders = [];
 let nextToken = null;
 let openOrder = null; // the order in the open dialog, or null for a new one
-let pendingLogin = null; // email and password while the email is being confirmed
+let pendingLogin = null; // email and password while waiting for a code from the email
 let scanNumber = 0; // tells a late scan result apart from the current one
 
 // ---------- Helpers ----------
@@ -96,7 +96,31 @@ onSubmit($("#register-form"), async ({ name, email, password }) => {
 
 onSubmit($("#confirm-form"), async ({ code }) => {
   await auth.confirmRegistration(pendingLogin.email, code.trim());
-  await logIn(pendingLogin.email, pendingLogin.password);
+  if (pendingLogin.password) await logIn(pendingLogin.email, pendingLogin.password);
+  else await startReset(pendingLogin.email); // came from the forgotten password form
+});
+
+async function startReset(email) {
+  try {
+    await auth.forgotPassword(email);
+  } catch (error) {
+    if (error.code !== "InvalidParameterException") throw error;
+    // Cognito resets a password only after the email was confirmed, so do that first.
+    await auth.resendCode(email);
+    askForCode(email);
+    return;
+  }
+  pendingLogin = { email };
+  $("#reset-email").textContent = email;
+  $("#reset-form").reset();
+  showAuthForm("reset-form");
+}
+
+onSubmit($("#forgot-form"), ({ email }) => startReset(email.trim()));
+
+onSubmit($("#reset-form"), async ({ code, password }) => {
+  await auth.resetPassword(pendingLogin.email, code.trim(), password);
+  await logIn(pendingLogin.email, password);
 });
 
 $("#resend-code").addEventListener("click", (event) => run(event.target, async () => {
@@ -143,7 +167,7 @@ async function loadOrders() {
 
 function renderOrders() {
   $("#orders").replaceChildren(...orders.map(orderRow));
-  $("#orders-message").textContent = orders.length ? "" : "No orders yet. Create your first one with New order.";
+  $("#orders-message").textContent = orders.length || nextToken ? "" : "No orders yet. Create your first one with New order.";
   $("#load-more").hidden = !nextToken;
 }
 
@@ -208,7 +232,7 @@ onSubmit($("#order-form"), async ({ customer_name, product_description, price })
   // The list is updated from the response, because the index behind the list
   // can be a moment behind the table.
   if (openOrder) {
-    const updated = await api.updateOrder(openOrder.order_id, fields);
+    const updated = await api.updateOrder(openOrder, fields);
     orders = orders.map((order) => (order.order_id === updated.order_id ? updated : order));
     notify("Changes saved.");
   } else {
