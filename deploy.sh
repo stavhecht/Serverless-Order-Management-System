@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Deploys the backend. Run it in AWS CloudShell, or anywhere with the AWS CLI,
-# Python 3 with pip, and Learner Lab credentials.
+# Python 3 with pip, and Learner Lab credentials. The first time, set ALERT_EMAIL;
+# later deployments keep that address.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-STACK="${STACK:-order-management}"
+STACK="order-management"
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_DEFAULT_REGION="$REGION" AWS_PAGER=""
 
@@ -24,7 +25,8 @@ echo "Deploying to $REGION..."
 aws cloudformation package --template-file backend/template.yaml \
   --s3-bucket "$ARTIFACTS" --output-template-file backend/build/packaged.yaml >/dev/null
 aws cloudformation deploy --template-file backend/build/packaged.yaml --stack-name "$STACK" \
-  --capabilities CAPABILITY_IAM CAPABILITY_AUTO_EXPAND --no-fail-on-empty-changeset
+  --capabilities CAPABILITY_IAM CAPABILITY_AUTO_EXPAND --no-fail-on-empty-changeset \
+  ${ALERT_EMAIL:+--parameter-overrides "AlertEmail=$ALERT_EMAIL"}
 
 output() {
   aws cloudformation describe-stacks --stack-name "$STACK" \

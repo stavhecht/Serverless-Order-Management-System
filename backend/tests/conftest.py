@@ -15,6 +15,7 @@ os.environ.update(
     AWS_DEFAULT_REGION="us-east-1",
     ORDERS_TABLE="orders",
     FILES_BUCKET="files",
+    SCANS_TABLE="scans",
     TOPIC_ARN_PREFIX="arn:aws:sns:us-east-1:123456789012:test-deletions-",
 )
 
@@ -38,6 +39,12 @@ def aws():
                 ],
                 "Projection": {"ProjectionType": "ALL"},
             }],
+        )
+        boto3.client("dynamodb").create_table(
+            TableName="scans",
+            BillingMode="PAY_PER_REQUEST",
+            AttributeDefinitions=[{"AttributeName": "business_day", "AttributeType": "S"}],
+            KeySchema=[{"AttributeName": "business_day", "KeyType": "HASH"}],
         )
         boto3.client("s3").create_bucket(Bucket="files")
         yield

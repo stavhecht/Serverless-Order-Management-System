@@ -23,7 +23,11 @@ export const listOrders = (nextToken) =>
   request("GET", nextToken ? `/orders?next_token=${encodeURIComponent(nextToken)}` : "/orders");
 export const getOrder = (orderId) => request("GET", orderPath(orderId));
 export const createOrder = (fields) => request("POST", "/orders", fields);
-export const updateOrder = (orderId, fields) => request("PATCH", orderPath(orderId), fields);
+// Sends only what the user changed, so an old copy of the order cannot undo a newer change.
+export async function updateOrder(order, fields) {
+  const changed = Object.entries(fields).filter(([name, value]) => value !== order[name]);
+  return changed.length ? request("PATCH", orderPath(order.order_id), Object.fromEntries(changed)) : order;
+}
 export const deleteOrder = (orderId) => request("DELETE", orderPath(orderId));
 
 export const getSubscription = () => request("GET", "/subscription");

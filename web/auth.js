@@ -38,6 +38,16 @@ export function resendCode(email) {
   return cognito("ResendConfirmationCode", { ClientId: clientId, Username: email });
 }
 
+export function forgotPassword(email) {
+  return cognito("ForgotPassword", { ClientId: clientId, Username: email });
+}
+
+export function resetPassword(email, code, password) {
+  return cognito("ConfirmForgotPassword", {
+    ClientId: clientId, Username: email, ConfirmationCode: code, Password: password,
+  });
+}
+
 export async function login(email, password) {
   const result = await cognito("InitiateAuth", {
     ClientId: clientId,
@@ -50,8 +60,8 @@ export async function login(email, password) {
 export async function logout() {
   const session = load();
   sessionStorage.removeItem(STORAGE_KEY);
-  // Also revoke the refresh token. The user is logged out here even if this fails.
-  if (session) await cognito("GlobalSignOut", { AccessToken: session.AccessToken }).catch(() => {});
+  // Also revoke this device's refresh token. The user is logged out here even if this fails.
+  if (session) await cognito("RevokeToken", { ClientId: clientId, Token: session.RefreshToken }).catch(() => {});
 }
 
 // The business details from the token, or null when nobody is logged in.

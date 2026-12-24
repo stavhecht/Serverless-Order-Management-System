@@ -5,6 +5,12 @@ Description: Serverless order management system for small businesses
 # AWS Academy Learner Lab does not allow creating IAM roles, so every function
 # runs with the LabRole that already exists in the account.
 
+Parameters:
+  AlertEmail:
+    Type: String
+    Description: Gets an email when a deleted order could not be backed up or announced
+    AllowedPattern: "[^@\\s]+@[^@\\s]+"
+
 Globals:
   Api:
     OpenApiVersion: 3.0.1 # stops SAM from creating an extra stage called "Stage"
@@ -17,6 +23,7 @@ Globals:
       Variables:
         ORDERS_TABLE: !Ref OrdersTable
         FILES_BUCKET: !Ref FilesBucket
+        SCANS_TABLE: !Ref ScansTable
         TOPIC_ARN_PREFIX: !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${AWS::StackName}-deletions-
 
 Resources:
@@ -25,6 +32,7 @@ Resources:
     Type: AWS::Cognito::UserPool
     Properties:
       UserPoolName: !Sub ${AWS::StackName}-users
+      DeletionProtection: ACTIVE
       UsernameAttributes: [email]
       AutoVerifiedAttributes: [email]
       # A changed email address only takes effect once it has been verified.
@@ -75,6 +83,13 @@ Resources:
     Properties:
       Name: !Sub ${AWS::StackName}-api
       StageName: prod
+      # Textract charges for every photo. This limit is shared by all businesses;
+      # scan.py also limits each one per day.
+      MethodSettings:
+        - ResourcePath: /~1scans
+          HttpMethod: POST
+          ThrottlingRateLimit: 1 # per second
+          ThrottlingBurstLimit: 10
       Auth:
         DefaultAuthorizer: Cognito
         AddDefaultAuthorizerToCorsPreflight: false
@@ -105,6 +120,9 @@ Resources:
     Type: AWS::DynamoDB::Table
     Properties:
       TableName: orders
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
         - AttributeName: order_id
@@ -128,9 +146,34 @@ Resources:
       StreamSpecification:
         StreamViewType: OLD_IMAGE
 
+  # How many photos each business scanned today. Old counts delete themselves.
+  ScansTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: business_day
+          AttributeType: S
+      KeySchema:
+        - AttributeName: business_day
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+
   FilesBucket:
     Type: AWS::S3::Bucket
+    DependsOn: AlertTopicPolicy # S3 checks that it may use the topic
     Properties:
+      NotificationConfiguration:
+        TopicConfigurations:
+          - Event: s3:ObjectCreated:*
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: aws/lambda/ # deletions that failed every retry
+            Topic: !Ref AlertTopic
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -146,6 +189,32 @@ Resources:
             Status: Enabled
             Prefix: reports/
             ExpirationInDays: 365
+          - Id: failed-deletions-one-month # Lambda chooses this prefix
+            Status: Enabled
+            Prefix: aws/lambda/
+            ExpirationInDays: 30
+
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub ${AWS::StackName}-alerts
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref AlertEmail
+
+  AlertTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref AlertTopic]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: s3.amazonaws.com }
+            Action: sns:Publish
+            Resource: !Ref AlertTopic
+            Condition:
+              StringEquals: { "aws:SourceAccount": !Ref AWS::AccountId }
 
   # ---------- API functions ----------
   OrdersFunction:
@@ -192,7 +261,7 @@ Resources:
       Handler: report.handler
       Role: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/LabRole
       Timeout: 29 # API Gateway stops waiting after 29 seconds
-      MemorySize: 1024
+      MemorySize: 1769 # one full processor, so large reports finish in time
       Layers: [!Ref PdfLayer]
       Events:
         Create:
@@ -234,6 +303,9 @@ Resources:
             StartingPosition: TRIM_HORIZON
             BatchSize: 1 # a failed order is retried and given up on alone
             MaximumRetryAttempts: 5
+            DestinationConfig:
+              OnFailure: # keeps the whole deleted order, to be handled by hand
+                Destination: !GetAtt FilesBucket.Arn
             FilterCriteria:
               Filters:
                 - Pattern: '{"eventName": ["REMOVE"]}'
@@ -253,6 +325,9 @@ Resources:
             # Without a limit, one order that can never be saved would hold up
             # the backups behind it for 24 hours.
             MaximumRetryAttempts: 10
+            DestinationConfig:
+              OnFailure: # keeps the whole deleted order, to be handled by hand
+                Destination: !GetAtt FilesBucket.Arn
             FilterCriteria:
               Filters:
                 - Pattern: '{"eventName": ["REMOVE"]}'

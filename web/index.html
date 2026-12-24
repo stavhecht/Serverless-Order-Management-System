@@ -19,7 +19,10 @@
       <label>Email <input name="email" type="email" autocomplete="username" required></label>
       <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
       <button class="primary">Log in</button>
-      <p>New here? <button type="button" class="link" data-show="register-form">Register your business</button></p>
+      <p>
+        <button type="button" class="link" data-show="forgot-form">Forgot your password?</button>
+        <span>New here? <button type="button" class="link" data-show="register-form">Register your business</button></span>
+      </p>
     </form>
 
     <form id="register-form" hidden>
@@ -43,6 +46,30 @@
       <button class="primary">Confirm</button>
       <p>
         <button type="button" class="link" id="resend-code">Send a new code</button>
+        <button type="button" class="link" data-show="login-form">Back to log in</button>
+      </p>
+    </form>
+
+    <form id="forgot-form" hidden>
+      <h1>Reset your password</h1>
+      <label>Email <input name="email" type="email" autocomplete="username" required></label>
+      <button class="primary">Send a code</button>
+      <p><button type="button" class="link" data-show="login-form">Back to log in</button></p>
+    </form>
+
+    <form id="reset-form" hidden>
+      <h1>Choose a new password</h1>
+      <p>If <strong id="reset-email"></strong> is registered, we sent it a code.</p>
+      <label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
+      <label>New password
+        <input name="password" type="password" autocomplete="new-password" minlength="8"
+          pattern="(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}" aria-describedby="reset-rules"
+          title="At least 8 characters, with an uppercase letter, a lowercase letter and a number" required>
+      </label>
+      <p id="reset-rules" class="hint">At least 8 characters, with an uppercase letter, a lowercase letter and a number.</p>
+      <button class="primary">Save and log in</button>
+      <p>
+        <button type="button" class="link" data-show="forgot-form">Send a new code</button>
         <button type="button" class="link" data-show="login-form">Back to log in</button>
       </p>
     </form>
