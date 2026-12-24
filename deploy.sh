@@ -32,17 +32,16 @@ output() {
   aws cloudformation describe-stacks --stack-name "$STACK" \
     --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text
 }
-export API_URL AWS_APP_REGION USER_POOL_CLIENT_ID
 API_URL="$(output ApiUrl)"
-AWS_APP_REGION="$REGION"
-USER_POOL_CLIENT_ID="$(output UserPoolClientId)"
-bash web/write-config.sh # lets you run the web app locally too
-
-cat <<EOF
-
-Done. Set these environment variables in Amplify Hosting:
-
-  API_URL=$API_URL
-  AWS_APP_REGION=$AWS_APP_REGION
-  USER_POOL_CLIENT_ID=$USER_POOL_CLIENT_ID
+CLIENT_ID="$(output UserPoolClientId)"
+cat > web/config.js <<EOF
+// Written by deploy.sh. These values are not secret: every visitor's browser gets them.
+window.APP_CONFIG = {
+  apiUrl: "$API_URL",
+  region: "$REGION",
+  clientId: "$CLIENT_ID",
+};
 EOF
+
+printf '\nDone. The web app on GitHub needs this web/config.js:\n\n'
+cat web/config.js
