@@ -12,20 +12,14 @@ deserializer = TypeDeserializer()
 
 
 def process(event, action):
-    """Run action(order) for each deleted order in a batch from the stream.
+    """Run action(order) for the deleted order in an event from the stream.
 
-    After a failure, Lambda retries from the failed record onward. An action
-    can run twice for the same order, so it should be safe to repeat.
+    The template sends one record at a time, so when an action fails, Lambda
+    retries that order alone. An action can run twice for the same order, so it
+    should be safe to repeat.
     """
     for record in event["Records"]:
-        try:
-            action(deleted_order(record))
-        except Exception:
-            logger.exception("Failed to process a deleted order")
-            return {
-                "batchItemFailures": [{"itemIdentifier": record["dynamodb"]["SequenceNumber"]}]
-            }
-    return {"batchItemFailures": []}
+        action(deleted_order(record))
 
 
 def deleted_order(record):

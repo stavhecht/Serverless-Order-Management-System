@@ -64,19 +64,26 @@ def test_unconfirmed_subscription_is_pending():
         assert subscription.subscription_status("arn", "alice@example.com") == "pending_confirmation"
 
 
+def test_subscription_cancelled_from_the_email_is_ignored():
+    old = {"Endpoint": "alice@example.com", "SubscriptionArn": "Deleted"}
+    new = {"Endpoint": "alice@example.com", "SubscriptionArn": "arn:aws:sns:us-east-1:1:t:1"}
+    for listed, status in (([old], "not_subscribed"), ([old, new], "subscribed")):
+        with patch.object(subscription.sns, "list_subscriptions_by_topic", return_value={"Subscriptions": listed}):
+            assert subscription.subscription_status("arn", "alice@example.com") == status
+
+
 def test_email_goes_only_to_the_subscribed_business(call):
     call(subscription.handler, "POST")
-    result = notify_deletion.handler({"Records": [deleted("o1"), deleted("o2", "bob")]}, None)
-    assert result == {"batchItemFailures": []}
+    notify_deletion.handler({"Records": [deleted("o1"), deleted("o2", "bob")]}, None)
     [note] = sent()
     assert "Order ID: o1" in note[1]
     assert "Price: 1120.50" in note[1]
 
 
-def test_retry_starts_at_the_failed_record():
-    with patch.object(backup_deletion.s3, "put_object", side_effect=[None, RuntimeError]):
-        result = backup_deletion.handler({"Records": [deleted("o1"), deleted("o2"), deleted("o3")]}, None)
-    assert result == {"batchItemFailures": [{"itemIdentifier": "o2"}]}
+def test_failure_reaches_lambda_so_it_retries():
+    with patch.object(backup_deletion.s3, "put_object", side_effect=RuntimeError):
+        with pytest.raises(RuntimeError):
+            backup_deletion.handler({"Records": [deleted()]}, None)
 
 
 def test_backup_is_a_readable_text_file():
@@ -117,3 +124,9 @@ def test_large_report_spans_pages(call):
     long = "word " * 199
     backup_deletion.handler({"Records": [deleted(f"o{n}", product_description=long.strip()) for n in range(12)]}, None)
     assert call(report.handler, "POST")[1]["order_count"] == 12
+
+
+@pytest.mark.parametrize("text", ["W" * 1000, "€" * 1000, "€5 " * 333])
+def test_report_fits_the_tallest_description(call, text):
+    backup_deletion.handler({"Records": [deleted(product_description=text)]}, None)
+    assert call(report.handler, "POST")[0] == 201

@@ -232,8 +232,7 @@ Resources:
           Properties:
             Stream: !GetAtt OrdersTable.StreamArn
             StartingPosition: TRIM_HORIZON
-            BatchSize: 10
-            FunctionResponseTypes: [ReportBatchItemFailures]
+            BatchSize: 1 # a failed order is retried and given up on alone
             MaximumRetryAttempts: 5
             FilterCriteria:
               Filters:
@@ -250,10 +249,10 @@ Resources:
           Properties:
             Stream: !GetAtt OrdersTable.StreamArn
             StartingPosition: TRIM_HORIZON
-            BatchSize: 10
-            # No retry limit: a failed backup is retried until the stream
-            # record expires after 24 hours.
-            FunctionResponseTypes: [ReportBatchItemFailures]
+            BatchSize: 1
+            # Without a limit, one order that can never be saved would hold up
+            # the backups behind it for 24 hours.
+            MaximumRetryAttempts: 10
             FilterCriteria:
               Filters:
                 - Pattern: '{"eventName": ["REMOVE"]}'
@@ -261,10 +260,6 @@ Resources:
 Outputs:
   ApiUrl:
     Value: !Sub https://${Api}.execute-api.${AWS::Region}.${AWS::URLSuffix}/prod
-  Region:
-    Value: !Ref AWS::Region
-  UserPoolId:
-    Value: !Ref UserPool
   UserPoolClientId:
     Value: !Ref UserPoolClient
   FilesBucketName:

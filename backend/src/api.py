@@ -1,6 +1,5 @@
 """Shared code for the functions behind API Gateway."""
 
-import base64
 import json
 import logging
 from decimal import Decimal
@@ -67,8 +66,6 @@ def current_business(event):
 def json_body(event):
     raw = event.get("body") or ""
     try:
-        if event.get("isBase64Encoded"):
-            raw = base64.b64decode(raw)
         # Decimal, because DynamoDB does not accept floats.
         body = json.loads(raw, parse_float=Decimal)
     except ValueError:

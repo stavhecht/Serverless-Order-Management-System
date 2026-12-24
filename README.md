@@ -31,7 +31,7 @@ flowchart LR
 - **The business comes from the token.** `business_id` is the user's Cognito ID and `business_email` is their verified email. API Gateway verifies the token before any Lambda runs, and requests that try to set `business_id` are rejected.
 - **`order_id` is the table's key**, so reading, updating and deleting one order is a direct lookup. The index `business_id-creation_date-index` returns one business's orders already sorted, a page at a time, without scanning the table.
 - **Ownership is checked in the same DynamoDB operation as the update or delete.** Another business's order gives the same `404` as a missing one, so order IDs cannot be discovered.
-- **Deletion is event-driven.** Deleting only removes the item. The table's stream then starts two separate Lambda functions, so the email and the backup never delay the user or each other, and each one retries on its own.
+- **Deletion is event-driven.** Deleting only removes the item. The table's stream then starts two separate Lambda functions, so the email and the backup never delay the user or each other, and each one retries on its own, one order at a time and a limited number of times.
 - **One SNS topic per business.** An email can only reach the business that owns the topic, and checking a subscription does not search through everyone else's. The topic exists only while the business is subscribed. Deleting it also cancels an unconfirmed subscription, which SNS's `Unsubscribe` cannot do.
 - **Files are private.** Reports open through a link that expires after 15 minutes. S3 can be late in removing old files, so the report also skips backups older than 30 days.
 - **Delivery is at least once.** A retry overwrites the same backup file, but in rare cases it can send an email twice.
@@ -115,7 +115,7 @@ Both return the full order, as does `GET /orders/{order_id}`:
 }
 ```
 
-`GET /orders?limit=50&next_token=…` returns `{"orders": […], "next_token": "…"}`. Both parameters are optional. `limit` is 1 to 100, and `next_token` is `null` on the last page.
+`GET /orders?next_token=…` returns `{"orders": […], "next_token": "…"}`. A page has up to 50 orders. Leave `next_token` out for the first page; it is `null` on the last one.
 
 `DELETE /orders/{order_id}` returns `{"message": "Order deleted.", "order_id": "…"}`.
 
