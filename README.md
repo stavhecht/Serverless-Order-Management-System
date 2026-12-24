@@ -55,15 +55,15 @@ cd Serverless-Order-Management-System
 ALERT_EMAIL=you@example.com ./deploy.sh
 ```
 
-The script builds the PDF library, deploys `backend/template.yaml` (AWS SAM) with CloudFormation, and prints three values for the next step. `ALERT_EMAIL` is told when a deleted order could not be backed up; confirm the subscription in the email AWS sends. After changing the backend, run `./deploy.sh` again; it keeps the address. All functions use the existing `LabRole`.
+The script builds the PDF library, deploys `backend/template.yaml` (AWS SAM) with CloudFormation, and writes the backend's address to `web/config.js`. `ALERT_EMAIL` is told when a deleted order could not be backed up; confirm the subscription in the email AWS sends. After changing the backend, run `./deploy.sh` again; it keeps the address. If the `web/config.js` it prints is different from the one on GitHub, replace the one on GitHub. This happens when the backend was removed and deployed again. All functions use the existing `LabRole`.
 
 If the first deployment fails, AWS cannot clean up the protected table and accounts by itself. Follow [Remove everything](#remove-everything), then run the script again.
 
 ### 2. Web application
 
-1. In **AWS Amplify**, choose **Create new app**, then **GitHub**, and select this repository and the `main` branch. Amplify reads `amplify.yml`.
-2. Under **Advanced settings**, add the environment variables `API_URL`, `AWS_APP_REGION` and `USER_POOL_CLIENT_ID` that the script printed.
-3. Deploy, then open the `amplifyapp.com` address.
+1. In **AWS Amplify**, create a new app from **GitHub** and select this repository and the `main` branch.
+2. If Amplify asks for build settings, leave the build command empty and set the output directory to `web`. The older Amplify Hosting reads this from `amplify.yml`.
+3. Deploy, then open the address Amplify shows.
 
 Amplify deploys again after every push to `main`.
 
@@ -85,10 +85,10 @@ Delete the Amplify app. Turn off deletion protection for the `orders` table in D
 
 ## API
 
-The base URL is the `API_URL` that `deploy.sh` prints. Every request needs the header `Authorization: <ID token>`. To get a token from the command line for a registered user:
+The base URL is `apiUrl` in `web/config.js`. Every request needs the header `Authorization: <ID token>`. To get a token from the command line for a registered user:
 
 ```bash
-aws cognito-idp initiate-auth --region us-east-1 --client-id <USER_POOL_CLIENT_ID> \
+aws cognito-idp initiate-auth --region us-east-1 --client-id <clientId from web/config.js> \
   --auth-flow USER_PASSWORD_AUTH \
   --auth-parameters USERNAME=<email>,PASSWORD=<password> \
   --query AuthenticationResult.IdToken --output text

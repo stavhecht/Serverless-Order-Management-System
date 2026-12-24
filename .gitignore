@@ -6,9 +6,6 @@ __pycache__/
 # Written by deploy.sh
 backend/build/
 
-# Written by web/write-config.sh
-web/config.js
-
 # Secrets and OS files
 .env
 .DS_Store
