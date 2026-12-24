@@ -18,6 +18,8 @@ from api import api_handler, current_business, response
 BUCKET = os.environ["FILES_BUCKET"]
 LINK_SECONDS = 15 * 60
 WORKERS = 20
+# A table row cannot be taller than a page. The backup keeps the full text.
+MAX_DESCRIPTION = 700
 
 s3 = boto3.client("s3", config=Config(signature_version="s3v4", max_pool_connections=WORKERS))
 
@@ -124,7 +126,7 @@ def render(business, orders, now):
                 order["order_id"],
                 display_time(order["deleted_date"]),
                 printable(order["customer_name"]),
-                printable(order["product_description"]),
+                printable(order["product_description"])[:MAX_DESCRIPTION],
                 f"{Decimal(order['price']):,.2f}",
                 display_time(order["creation_date"]),
                 display_time(order["last_modified_date"]),

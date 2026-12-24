@@ -38,8 +38,7 @@ async function run(button, action, showError = (message) => notify(message, true
     await action();
   } catch (error) {
     if (error instanceof auth.SessionExpired) {
-      await endSession();
-      notify(error.message, true);
+      await endSession(error.message);
     } else {
       showError(error instanceof TypeError ? "Could not connect. Check your connection and try again." : error.message);
     }
@@ -105,7 +104,7 @@ $("#resend-code").addEventListener("click", (event) => run(event.target, async (
   notify("A new code is on its way.");
 }));
 
-$("#logout").addEventListener("click", (event) => run(event.target, endSession));
+$("#logout").addEventListener("click", (event) => run(event.target, () => endSession()));
 
 function startSession() {
   const user = auth.currentUser();
@@ -120,21 +119,11 @@ function startSession() {
   });
 }
 
-async function endSession() {
+async function endSession(message = "") {
   await auth.logout();
-  // Leave nothing from this business on the page for the next user.
-  orders = [];
-  nextToken = null;
-  renderOrders();
-  $("#orders-message").textContent = "";
-  $("#report-result").replaceChildren();
-  $("#subscription-text").textContent = "Checking your subscription…";
-  for (const id of ["subscribe", "check-subscription", "unsubscribe"]) $(`#${id}`).hidden = true;
-  for (const dialog of document.querySelectorAll("dialog")) dialog.close();
-  for (const form of document.querySelectorAll("form")) form.reset();
-  $("#app").hidden = true;
-  $("#auth").hidden = false;
-  showAuthForm("login-form");
+  sessionStorage.setItem("notice", message);
+  // A fresh page keeps nothing from this business, not even late responses.
+  location.replace(location.pathname);
 }
 
 // ---------- Orders ----------
@@ -200,10 +189,10 @@ function showOrder(order) {
 }
 
 function fillOrderForm(fields) {
-  const { customer_name, product_description, price } = $("#order-form").elements;
-  customer_name.value = fields.customer_name ?? "";
-  product_description.value = fields.product_description ?? "";
-  price.value = fields.price ?? "";
+  // Details a scan did not find are null and leave the form as it is.
+  for (const name of ["customer_name", "product_description", "price"]) {
+    if (fields[name] !== null) $("#order-form").elements[name].value = fields[name];
+  }
 }
 
 $("#new-order").addEventListener("click", () => showOrder(null));
@@ -339,6 +328,10 @@ $("#create-report").addEventListener("click", (event) => run(event.target, async
 }));
 
 // ---------- Start ----------
+
+const notice = sessionStorage.getItem("notice");
+sessionStorage.removeItem("notice");
+if (notice) notify(notice, true);
 
 if (auth.currentUser()) {
   startSession();

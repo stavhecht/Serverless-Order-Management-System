@@ -18,7 +18,6 @@ TEXT_LIMITS = {"customer_name": 100, "product_description": 1000}
 FIELDS = {*TEXT_LIMITS, "price"}
 MAX_PRICE = Decimal("1000000000")
 PAGE_SIZE = 50
-MAX_PAGE_SIZE = 100
 
 table = boto3.resource("dynamodb").Table(os.environ["ORDERS_TABLE"])
 
@@ -76,7 +75,7 @@ def list_orders(business, params):
         "IndexName": INDEX,
         "KeyConditionExpression": Key("business_id").eq(business["business_id"]),
         "ScanIndexForward": False,
-        "Limit": page_limit(params.get("limit")),
+        "Limit": PAGE_SIZE,
     }
     if params.get("next_token"):
         query["ExclusiveStartKey"] = {
@@ -170,14 +169,6 @@ def validate_price(value):
 def timestamp():
     # A fixed width, so that sorting the text sorts by time.
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-
-
-def page_limit(value):
-    if value is None:
-        return PAGE_SIZE
-    if not (value.isascii() and value.isdigit() and 1 <= int(value) <= MAX_PAGE_SIZE):
-        raise ApiError(400, f"limit must be a number from 1 to {MAX_PAGE_SIZE}.")
-    return int(value)
 
 
 def encode_token(key):

@@ -51,6 +51,9 @@ def subscription_status(topic_arn, email):
     except sns.exceptions.NotFoundException:
         return "not_subscribed"
     for subscription in subscriptions:
+        # SNS lists a subscription cancelled from the email link as "Deleted" for days.
+        if subscription["SubscriptionArn"] == "Deleted":
+            continue
         if subscription["Endpoint"].lower() == email.lower():
             confirmed = subscription["SubscriptionArn"].startswith("arn:")
             return "subscribed" if confirmed else "pending_confirmation"

@@ -53,7 +53,6 @@ def call():
             "pathParameters": {"order_id": order_id} if order_id else None,
             "queryStringParameters": query,
             "body": body if body is None or isinstance(body, str) else json.dumps(body),
-            "isBase64Encoded": False,
             "requestContext": {"authorizer": {"claims": {
                 "sub": business, "email": f"{business}@example.com", "name": f"{business} shop",
             }}},

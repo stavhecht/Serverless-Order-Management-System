@@ -76,13 +76,14 @@ def test_update_does_not_create_a_missing_order(call):
     assert call(orders.handler, "GET")[1]["orders"] == []
 
 
-def test_list_is_sorted_and_paged(call):
+def test_list_is_sorted_and_paged(call, monkeypatch):
+    monkeypatch.setattr(orders, "PAGE_SIZE", 2)
     ids = [call(orders.handler, "POST", body=ORDER)[1]["order_id"] for _ in range(5)]
     call(orders.handler, "POST", business="bob", body=ORDER)
 
     seen, token = [], None
     while True:
-        query = {"limit": "2", **({"next_token": token} if token else {})}
+        query = {"next_token": token} if token else None
         status, page = call(orders.handler, "GET", query=query)
         assert status == 200
         seen += [order["order_id"] for order in page["orders"]]
@@ -93,7 +94,6 @@ def test_list_is_sorted_and_paged(call):
 
 
 @pytest.mark.parametrize("query", [
-    {"limit": "0"}, {"limit": "101"}, {"limit": "x"},
     {"next_token": "x"}, {"next_token": "é"},
     {"next_token": base64.urlsafe_b64encode(json.dumps([1, 2]).encode()).decode()},
 ])
