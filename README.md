@@ -1,0 +1,161 @@
+# Serverless Order Management System
+
+A web application where small businesses manage their orders. Each registered user is one business and can only reach its own orders.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  GitHub -->|push to main| Amplify[Amplify Hosting]
+  Amplify --> Browser[Web app]
+  Browser -->|register, log in| Cognito
+  Browser -->|ID token| API[API Gateway]
+  API -.->|verify token| Cognito
+  API --> Orders[Lambda: orders]
+  API --> Subscription[Lambda: subscription]
+  API --> Report[Lambda: report]
+  API --> Scan[Lambda: scan]
+  Orders --> DB[(DynamoDB: orders)]
+  DB -->|stream: order deleted| Notify[Lambda: notify deletion]
+  DB -->|stream: order deleted| Backup[Lambda: backup deletion]
+  Notify --> SNS -->|email| Owner[Business owner]
+  Subscription --> SNS
+  Backup -->|TXT, kept 30 days| S3[(S3)]
+  Report <-->|read TXT, save PDF, kept 1 year| S3
+  Browser -->|temporary link| S3
+  Scan --> Textract
+```
+
+### Design decisions
+
+- **The business comes from the token.** `business_id` is the user's Cognito ID and `business_email` is their verified email. API Gateway verifies the token before any Lambda runs, and requests that try to set `business_id` are rejected.
+- **`order_id` is the table's key**, so reading, updating and deleting one order is a direct lookup. The index `business_id-creation_date-index` returns one business's orders already sorted, a page at a time, without scanning the table.
+- **Ownership is checked in the same DynamoDB operation as the update or delete.** Another business's order gives the same `404` as a missing one, so order IDs cannot be discovered.
+- **Deletion is event-driven.** Deleting only removes the item. The table's stream then starts two separate Lambda functions, so the email and the backup never delay the user or each other, and each one retries on its own, one order at a time and a limited number of times.
+- **One SNS topic per business.** An email can only reach the business that owns the topic, and checking a subscription does not search through everyone else's. The topic exists only while the business is subscribed. Deleting it also cancels an unconfirmed subscription, which SNS's `Unsubscribe` cannot do.
+- **Files are private.** Reports open through a link that expires after 15 minutes. S3 can be late in removing old files, so the report also skips backups older than 30 days.
+- **Delivery is at least once.** A retry overwrites the same backup file, but in rare cases it can send an email twice.
+
+### Extension: fill in an order from a photo
+
+In **New order**, choose a photo of a written or printed order. **Amazon Textract** finds the customer, product and price and fills in the form. The user checks the details before saving.
+
+## Deploy
+
+### 1. Backend
+
+Start the Learner Lab, open the AWS console in `us-east-1`, open **CloudShell** and run:
+
+```bash
+git clone https://github.com/stavhecht/Serverless-Order-Management-System.git
+cd Serverless-Order-Management-System
+./deploy.sh
+```
+
+The script builds the PDF library, deploys `backend/template.yaml` (AWS SAM) with CloudFormation, and prints three values for the next step. Run it again after changing the backend. All functions use the existing `LabRole`.
+
+### 2. Web application
+
+1. In **AWS Amplify**, choose **Create new app**, then **GitHub**, and select this repository and the `main` branch. Amplify reads `amplify.yml`.
+2. Under **Advanced settings**, add the environment variables `API_URL`, `AWS_APP_REGION` and `USER_POOL_CLIENT_ID` that the script printed.
+3. Deploy, then open the `amplifyapp.com` address.
+
+Amplify deploys again after every push to `main`.
+
+### Remove everything
+
+Delete the Amplify app. Empty the files bucket (`FilesBucketName` in the stack outputs), delete the `order-management` stack, then delete the `order-management-deploy-…` bucket and any `order-management-deletions-…` SNS topics.
+
+## API
+
+The base URL is the `API_URL` that `deploy.sh` prints. Every request needs the header `Authorization: <ID token>`. To get a token from the command line for a registered user:
+
+```bash
+aws cognito-idp initiate-auth --region us-east-1 --client-id <USER_POOL_CLIENT_ID> \
+  --auth-flow USER_PASSWORD_AUTH \
+  --auth-parameters USERNAME=<email>,PASSWORD=<password> \
+  --query AuthenticationResult.IdToken --output text
+```
+
+| Method | Path | Purpose | Success |
+| --- | --- | --- | --- |
+| POST | `/orders` | Create an order | `201`, the order |
+| GET | `/orders` | List the business's orders, newest first | `200`, a page of orders |
+| GET | `/orders/{order_id}` | Get one order | `200`, the order |
+| PATCH | `/orders/{order_id}` | Update one or more details | `200`, the updated order |
+| DELETE | `/orders/{order_id}` | Delete an order | `200`, a message |
+| GET | `/subscription` | Get the subscription status | `200`, the status |
+| POST | `/subscription` | Subscribe to deletion emails | `200`, the status |
+| DELETE | `/subscription` | Unsubscribe | `200`, the status |
+| POST | `/reports` | Create a PDF of deleted orders | `201`, a download link |
+| POST | `/scans` | Read an order from a photo | `200`, the details found |
+
+Errors return `{"message": "…"}` with `400` (invalid request), `401` (missing or invalid token), `404` (order not found) or `500`.
+
+### Orders
+
+`POST /orders` needs all three fields. `PATCH /orders/{order_id}` accepts any of them.
+
+```json
+{"customer_name": "Dana Levi", "product_description": "Two dining chairs", "price": 120.5}
+```
+
+Both return the full order, as does `GET /orders/{order_id}`:
+
+```json
+{
+  "order_id": "5eabfc87-fd72-4c48-8dcd-8aef1e01d444",
+  "business_id": "5cd907cf-7c6a-4487-85f9-e531229a4fa6",
+  "business_email": "owner@example.com",
+  "customer_name": "Dana Levi",
+  "product_description": "Two dining chairs",
+  "price": 120.5,
+  "creation_date": "2026-12-24T12:13:05.120394Z",
+  "last_modified_date": "2026-12-24T12:13:05.120394Z"
+}
+```
+
+`GET /orders?next_token=…` returns `{"orders": […], "next_token": "…"}`. A page has up to 50 orders. Leave `next_token` out for the first page; it is `null` on the last one.
+
+`DELETE /orders/{order_id}` returns `{"message": "Order deleted.", "order_id": "…"}`.
+
+### Subscription
+
+All three methods take no body and return:
+
+```json
+{"status": "pending_confirmation", "email": "owner@example.com"}
+```
+
+`status` is `not_subscribed`, `pending_confirmation` (the link in the AWS email was not used yet) or `subscribed`.
+
+### Reports
+
+`POST /reports` takes no body:
+
+```json
+{
+  "message": "Report created.",
+  "order_count": 3,
+  "download_url": "https://…",
+  "expires_in_seconds": 900
+}
+```
+
+With no deleted orders, `message` is "No deleted orders were found." and the PDF says the same.
+
+### Scans
+
+`POST /scans` takes a JPEG or PNG of up to 4 MB, encoded as base64: `{"image": "/9j/4AAQ…"}`. A detail that was not found is `null`.
+
+```json
+{"customer_name": "Dana Levi", "product_description": "Two dining chairs", "price": 120.5}
+```
+
+## Tests
+
+```bash
+pip install -r backend/requirements-dev.txt
+pytest backend/tests
+cfn-lint backend/template.yaml
+```

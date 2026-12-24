@@ -1,0 +1,10 @@
+version: 1
+frontend:
+  phases:
+    build:
+      commands:
+        - bash web/write-config.sh
+  artifacts:
+    baseDirectory: web
+    files:
+      - "**/*"
