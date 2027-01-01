@@ -23,7 +23,6 @@ Globals:
       Variables:
         ORDERS_TABLE: !Ref OrdersTable
         FILES_BUCKET: !Ref FilesBucket
-        SCANS_TABLE: !Ref ScansTable
         TOPIC_ARN_PREFIX: !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${AWS::StackName}-deletions-
 
 Resources:
@@ -146,21 +145,6 @@ Resources:
       StreamSpecification:
         StreamViewType: OLD_IMAGE
 
-  # How many photos each business scanned today. Old counts delete themselves.
-  ScansTable:
-    Type: AWS::DynamoDB::Table
-    Properties:
-      BillingMode: PAY_PER_REQUEST
-      AttributeDefinitions:
-        - AttributeName: business_day
-          AttributeType: S
-      KeySchema:
-        - AttributeName: business_day
-          KeyType: HASH
-      TimeToLiveSpecification:
-        AttributeName: expires_at
-        Enabled: true
-
   FilesBucket:
     Type: AWS::S3::Bucket
     DependsOn: AlertTopicPolicy # S3 checks that it may use the topic
@@ -189,6 +173,10 @@ Resources:
             Status: Enabled
             Prefix: reports/
             ExpirationInDays: 365
+          - Id: scan-counts-one-day # scan.py counts only today's files
+            Status: Enabled
+            Prefix: scans/
+            ExpirationInDays: 1
           - Id: failed-deletions-one-month # Lambda chooses this prefix
             Status: Enabled
             Prefix: aws/lambda/

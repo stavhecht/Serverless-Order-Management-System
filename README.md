@@ -4,28 +4,7 @@ A web application where small businesses manage their orders. Each registered us
 
 ## Architecture
 
-```mermaid
-flowchart LR
-  GitHub -->|push to main| Amplify[Amplify Hosting]
-  Amplify --> Browser[Web app]
-  Browser -->|register, log in| Cognito
-  Browser -->|ID token| API[API Gateway]
-  API -.->|verify token| Cognito
-  API --> Orders[Lambda: orders]
-  API --> Subscription[Lambda: subscription]
-  API --> Report[Lambda: report]
-  API --> Scan[Lambda: scan]
-  Orders --> DB[(DynamoDB: orders)]
-  DB -->|stream: order deleted| Notify[Lambda: notify deletion]
-  DB -->|stream: order deleted| Backup[Lambda: backup deletion]
-  Notify --> SNS -->|email| Owner[Business owner]
-  Subscription --> SNS
-  Backup -->|TXT, kept 30 days| S3[(S3)]
-  Report <-->|read TXT, save PDF, kept 1 year| S3
-  Browser -->|temporary link| S3
-  Scan --> Textract
-  Scan -->|count per day| Counts[(DynamoDB: scans)]
-```
+![AWS architecture: the browser uses Amplify, Cognito and API Gateway; Lambda functions use DynamoDB, S3, SNS and Textract](docs/architecture.svg)
 
 ### Design decisions
 
@@ -35,7 +14,7 @@ flowchart LR
 - **Deletion is event-driven.** Deleting only removes the item. The table's stream then starts two separate Lambda functions, so the email and the backup never delay the user or each other, and each one retries on its own, one order at a time and a limited number of times. If every retry fails, the whole deleted order is kept for 30 days in the files bucket under `aws/lambda/`, and `ALERT_EMAIL` gets an email ([what to do](#when-a-deletion-fails)). This cannot help if S3 itself is what failed.
 - **One SNS topic per business.** An email can only reach the business that owns the topic, and checking a subscription does not search through everyone else's. The topic exists only while the business is subscribed. Deleting it also cancels an unconfirmed subscription, which SNS's `Unsubscribe` cannot do.
 - **Orders and accounts are protected.** The table and the user pool refuse to be deleted, and the table can be restored to any moment in the last 35 days.
-- **Photo scans are limited.** Textract charges for every photo, so each business can scan 50 a day, and all businesses together about one per second.
+- **Photo scans are limited.** Textract charges for every photo, so each business can scan 50 a day, and all businesses together about one per second. Each scan saves an empty file under `scans/` in the files bucket, and counting today's files gives the daily total.
 - **Files are private.** Reports open through a link that expires after 15 minutes. S3 can be late in removing old files, so the report also skips backups older than 30 days.
 - **Delivery is at least once.** A retry overwrites the same backup file, but in rare cases it can send an email twice.
 

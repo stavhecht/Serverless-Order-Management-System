@@ -7,16 +7,18 @@ the details and created the order.
 import base64
 import os
 import re
-import time
+import uuid
 from datetime import datetime, timezone
 
 import boto3
-from boto3.dynamodb.conditions import Attr
 
 from api import ApiError, api_handler, current_business, json_body, response
 
+BUCKET = os.environ["FILES_BUCKET"]
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
-DAILY_LIMIT = 50  # photos per business, because Textract charges for each one
+# Photos per business, because Textract charges for each one.
+# shortcut: must stay below 1000, the most S3 lists at once; read more pages to go higher
+DAILY_LIMIT = 50
 QUESTIONS = {
     "customer_name": "What is the name of the customer?",
     "product_description": "What product or items were ordered?",
@@ -24,7 +26,7 @@ QUESTIONS = {
 }
 
 textract = boto3.client("textract")
-scans = boto3.resource("dynamodb").Table(os.environ["SCANS_TABLE"])
+s3 = boto3.client("s3")
 
 
 @api_handler
@@ -55,16 +57,15 @@ def handler(event, context):
 
 
 def count_scan(business_id):
-    """Count and check in one operation, so scans sent together cannot pass the limit."""
-    try:
-        scans.update_item(
-            Key={"business_day": f"{business_id}#{datetime.now(timezone.utc):%Y-%m-%d}"},
-            UpdateExpression="ADD scan_count :one SET expires_at = :expires_at",
-            ConditionExpression=Attr("scan_count").not_exists() | Attr("scan_count").lt(DAILY_LIMIT),
-            ExpressionAttributeValues={":one": 1, ":expires_at": int(time.time()) + 2 * 24 * 60 * 60},
-        )
-    except scans.meta.client.exceptions.ConditionalCheckFailedException:
-        raise ApiError(429, f"You can scan {DAILY_LIMIT} photos a day. Type in the details instead.") from None
+    """Save a small file for this scan, then count today's files.
+
+    Saving before counting means scans sent together cannot pass the limit.
+    """
+    today = f"scans/{business_id}/{datetime.now(timezone.utc):%Y-%m-%d}/"
+    s3.put_object(Bucket=BUCKET, Key=today + str(uuid.uuid4()))
+    files = s3.list_objects_v2(Bucket=BUCKET, Prefix=today, MaxKeys=DAILY_LIMIT + 1)
+    if files["KeyCount"] > DAILY_LIMIT:
+        raise ApiError(429, f"You can scan {DAILY_LIMIT} photos a day. Type in the details instead.")
 
 
 def decode_image(value):

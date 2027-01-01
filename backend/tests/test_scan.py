@@ -1,6 +1,8 @@
 import base64
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
+import boto3
 import pytest
 
 import scan
@@ -39,6 +41,15 @@ def test_each_business_has_its_own_daily_limit(call, monkeypatch):
         assert statuses == [200, 200, 429, 429]
         assert textract.call_count == 2  # a refused scan costs nothing
         assert call(scan.handler, "POST", business="bob", body={"image": IMAGE})[0] == 200
+
+
+def test_only_todays_scans_count(call, monkeypatch):
+    monkeypatch.setattr(scan, "DAILY_LIMIT", 1)
+    yesterday = datetime.now(timezone.utc) - timedelta(days=1)
+    boto3.client("s3").put_object(Bucket="files", Key=f"scans/alice/{yesterday:%Y-%m-%d}/old")
+    with patch.object(scan.textract, "analyze_document", return_value={"Blocks": []}):
+        statuses = [call(scan.handler, "POST", body={"image": IMAGE})[0] for _ in range(2)]
+    assert statuses == [200, 429]
 
 
 def test_unreadable_image(call):
