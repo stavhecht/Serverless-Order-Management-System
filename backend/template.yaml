@@ -16,7 +16,6 @@ Globals:
     OpenApiVersion: 3.0.1 # stops SAM from creating an extra stage called "Stage"
   Function:
     Runtime: python3.13
-    CodeUri: src/
     Timeout: 10
     MemorySize: 256
     Environment:
@@ -209,6 +208,7 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       Handler: orders.handler
+      CodeUri: src/
       Role: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/LabRole
       Events:
         Create:
@@ -231,6 +231,7 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       Handler: subscription.handler
+      CodeUri: src/
       Role: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/LabRole
       Events:
         Status:
@@ -247,6 +248,7 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       Handler: report.handler
+      CodeUri: src/
       Role: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/LabRole
       Timeout: 29 # API Gateway stops waiting after 29 seconds
       MemorySize: 1769 # one full processor, so large reports finish in time
@@ -269,6 +271,7 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       Handler: scan.handler
+      CodeUri: src/
       Role: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/LabRole
       Timeout: 29
       MemorySize: 512
@@ -282,6 +285,7 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       Handler: notify_deletion.handler
+      CodeUri: src/
       Role: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/LabRole
       Events:
         OrderDeleted:
@@ -302,6 +306,7 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       Handler: backup_deletion.handler
+      CodeUri: src/
       Role: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:role/LabRole
       Events:
         OrderDeleted:
